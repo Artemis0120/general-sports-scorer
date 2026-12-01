@@ -1019,6 +1019,7 @@ function loadGroupAttendance() {
   for (const s of students) {
     attSeq++;
     const exempt = s.exempt === true;
+    const dq = calcAttendance(s).disqualified;
     const att = (s.attendance || []).filter(a => a.date === date);
     let symbol = att.length > 0 ? (ATT_SYMBOL[att[0].type] || '') : '';
     if (att.length > 0 && att[0].type === '见习') { const cc = consecutiveJianxi(s); if (cc >= 2) symbol = '△(' + cc + ')'; }
@@ -1027,7 +1028,7 @@ function loadGroupAttendance() {
     else if (symbol.startsWith('△')) clr = 'var(--primary)';
     else if (symbol) clr = 'var(--danger)';
     html += `<tr><td style="color:var(--text2)">${attSeq}</td><td>${esc(s.name)}</td><td>${esc(s.sid)}</td>
-      <td>${exempt?'<span class="tag tag-danger">免修</span>':'<span class="tag tag-warn">正常</span>'}</td>
+      <td>${dq?'<span class="tag tag-danger">取消</span>':exempt?'<span class="tag tag-danger">免修</span>':'<span class="tag tag-warn">正常</span>'}</td>
       <td style="font-size:20px;font-weight:bold;${clr?'color:'+clr:''}">${exempt?'':symbol}</td>
       <td><button class="btn btn-sm btn-outline" onclick="markGroupAtt('${s.id}','${date}','')" style="padding:2px 6px;margin:1px;font-size:14px" ${exempt?'disabled':''}>出勤</button>`;
     for (const t of attTypes) {
