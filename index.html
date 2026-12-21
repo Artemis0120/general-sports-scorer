@@ -374,7 +374,7 @@ td input[type="checkbox"], th input[type="checkbox"] { width: 18px; height: 18px
         <select id="sunnyGroup" onchange="loadGroupSunny()"><option value="">-- 请选择 --</option></select>
       </div>
     </div>
-    <p style="font-size:14px;color:var(--text2);margin-bottom:8px">直接填写 0-10 分，默认10分</p>
+    <p style="font-size:14px;color:var(--text2);margin-bottom:8px">填写跑步次数，自动换算分数：≤12次 0分；13次起每多1次 +0.5分；32次满分10分（次数默认32）</p>
     <div id="groupSunnyContent"><div style="color:var(--text2);padding:12px;text-align:center">请选择课程时间</div></div>
   </div>
 </div>
@@ -461,6 +461,12 @@ function loadDB() {
   // 更新民族课程图标
   for (var ci2 = 0; ci2 < (DB.courses || []).length; ci2++) {
     if (DB.courses[ci2].name === '民族' && DB.courses[ci2].icon === '🐉') DB.courses[ci2].icon = '💃🏻';
+  }
+  // 数据迁移：阳光长跑改为录入跑步次数（旧数据只有分数，按公式反推次数，分数不变）
+  for (var si = 0; si < DB.students.length; si++) {
+    if (DB.students[si].sunny_count === undefined || DB.students[si].sunny_count === null || DB.students[si].sunny_count === '') {
+      DB.students[si].sunny_count = sunnyCountFromScore(DB.students[si].sunny);
+    }
   }
 }
 loadDB();
@@ -1249,8 +1255,9 @@ function loadGroupSport() {
     s.sport = s.sport || { sp1_score: null, sp2_score: null };
     const v1 = s.sport.sp1_score !== null && s.sport.sp1_score !== undefined ? s.sport.sp1_score : '';
     const v2 = s.sport.sp2_score !== null && s.sport.sp2_score !== undefined ? s.sport.sp2_score : '';
+    const sportGray = (s.exempt === true || calcAttendance(s).disqualified) ? ' style="color:var(--text2)"' : '';
     html += `<tr>
-      <td style="color:var(--text2)">${sportSeq}</td><td>${esc(s.name)}</td><td>${esc(s.sid)}</td><td>${s.gender}</td>
+      <td style="color:var(--text2)">${sportSeq}</td><td${sportGray}>${esc(s.name)}</td><td>${esc(s.sid)}</td><td>${s.gender}</td>
       <td><input type="number" id="gsp1_${s.id}" value="${v1}" placeholder="0-${cfg.sport1Max}" onchange="saveGroupSport('${s.id}','sp1_score',${cfg.sport1Max})" style="width:70px;padding:4px 6px;font-size:15px"></td>
       <td><input type="number" id="gsp2_${s.id}" value="${v2}" placeholder="0-${cfg.sport2Max}" onchange="saveGroupSport('${s.id}','sp2_score',${cfg.sport2Max})" style="width:70px;padding:4px 6px;font-size:15px"></td>
     </tr>`;
@@ -1322,22 +1329,40 @@ function saveGroupComp(sid, field) {
 }
 
 // ========== SUNNY ==========
+// 跑步次数 → 分数：≤12次 0分；13次起每多1次 +0.5分；32次满分10分
+function sunnyScoreFromCount(c) {
+  c = parseInt(c);
+  if (isNaN(c)) c = 32;
+  if (c <= 12) return 0;
+  if (c >= 32) return 10;
+  return (c - 12) * 0.5;
+}
+// 分数 → 次数（旧数据迁移用：8分→28次，10分→32次）
+function sunnyCountFromScore(sc) {
+  const v = parseFloat(sc);
+  if (isNaN(v)) return 32;
+  return Math.max(0, Math.round(12 + v * 2));
+}
 function loadGroupSunny() {
   const group = $('sunnyGroup').value;
   const container = $('groupSunnyContent');
   if (!group) { container.innerHTML = '<div style="color:var(--text2);padding:12px;text-align:center">请选择课程时间</div>'; return; }
   const students = DB.students.filter(s => (s.course || '') === DB.currentCourse && (s.group || '').trim() === group);
   if (students.length === 0) { container.innerHTML = '<div style="color:var(--text2);padding:12px;text-align:center">该课程时间暂无学生</div>'; return; }
-  let html = `<div style="overflow-x:auto"><table><thead><tr><th style="width:40px">序号</th><th>姓名</th><th>学号</th><th>性别</th><th>分数（0-10）</th><th>备注</th></tr></thead><tbody>`;
+  let html = `<div style="overflow-x:auto"><table><thead><tr><th style="width:40px">序号</th><th>姓名</th><th>学号</th><th>性别</th><th>跑步次数</th><th>分数</th><th>备注</th></tr></thead><tbody>`;
   let sunnySeq = 0;
   for (const s of students) {
     sunnySeq++;
-    const val = s.sunny !== undefined && s.sunny !== null && s.sunny !== '' ? s.sunny : 10;
-    if (s.sunny === undefined || s.sunny === null || s.sunny === '') { s.sunny = 10; }
-    html += `<tr><td style="color:var(--text2)">${sunnySeq}</td><td>${esc(s.name)}</td><td>${esc(s.sid)}</td><td>${s.gender}</td>
-      <td><select id="gsun_${s.id}" onchange="saveGroupSunny('${s.id}')" style="width:70px;padding:6px 8px;font-size:16px">
-        ${Array.from({length:11},(_,i)=>`<option value="${i}" ${val==i?'selected':''}>${i}</option>`).join('')}
-      </select></td>
+    if (s.sunny_count === undefined || s.sunny_count === null || s.sunny_count === '') {
+      s.sunny_count = sunnyCountFromScore(s.sunny);
+    }
+    const cnt = s.sunny_count;
+    const sc = sunnyScoreFromCount(cnt);
+    s.sunny = sc;
+    const sunnyGray = (s.exempt === true || calcAttendance(s).disqualified) ? 'color:var(--text2)' : '';
+    html += `<tr><td style="color:var(--text2)">${sunnySeq}</td><td${sunnyGray?' style="'+sunnyGray+'"':''}>${esc(s.name)}</td><td>${esc(s.sid)}</td><td>${s.gender}</td>
+      <td><input type="number" id="gsunc_${s.id}" value="${cnt}" min="0" onchange="saveGroupSunny('${s.id}')" style="width:80px;padding:6px 8px;font-size:16px"></td>
+      <td id="gsunScore_${s.id}" style="font-weight:bold">${sc}</td>
       <td><input type="text" id="gsunNote_${s.id}" value="${esc(s.sunny_note||'')}" placeholder="如：免跑" onchange="saveGroupSunny('${s.id}')" style="width:100px;padding:6px 8px;font-size:15px"></td></tr>`;
   }
   html += '</tbody></table></div>';
@@ -1346,9 +1371,14 @@ function loadGroupSunny() {
 }
 function saveGroupSunny(sid) {
   const s = getStudent(sid); if (!s) return;
-  s.sunny = parseInt(document.getElementById('gsun_' + sid).value) || 0;
+  let cnt = parseInt(document.getElementById('gsunc_' + sid).value);
+  if (isNaN(cnt)) cnt = 32;
+  s.sunny_count = cnt;
+  s.sunny = sunnyScoreFromCount(cnt);
   s.sunny_note = (document.getElementById('gsunNote_' + sid)?.value || '').trim();
   saveDB();
+  const el = document.getElementById('gsunScore_' + sid);
+  if (el) el.textContent = s.sunny;
 }
 
 // ========== CALC TOTAL ==========
