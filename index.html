@@ -1075,6 +1075,28 @@ function loadGroupAttendance() {
     }
     html += '</tbody></table></div>';
   }
+  // 取消考试资格名单
+  const dqList = [];
+  for (const s of students) {
+    const dqa = calcAttendance(s);
+    if (dqa.disqualified) {
+      const records = (s.attendance || []).filter(x => x.date && (x.type === '旷课' || x.type === '病假' || x.type === '事假'));
+      records.sort((a2, b2) => new Date(a2.date) - new Date(b2.date));
+      const items = records.map(x => {
+        const w = weekNum(x.date);
+        return (w ? '第' + w + '周 ' : '') + x.date + ' ' + x.type;
+      }).join('　');
+      dqList.push({ name: s.name, sid: s.sid, items: items });
+    }
+  }
+  if (dqList.length > 0) {
+    html += `<div class="card" style="margin-top:12px"><h3>⚠️ 取消考试资格名单（非公假缺勤≥5次）</h3>
+      <div style="overflow-x:auto"><table><thead><tr><th style="white-space:nowrap">姓名</th><th style="white-space:nowrap">学号</th><th>缺勤详情（第x周·日期·请假类型）</th></tr></thead><tbody>`;
+    for (const j of dqList) {
+      html += `<tr><td style="white-space:nowrap">${esc(j.name)}</td><td style="white-space:nowrap">${esc(j.sid)}</td><td>${esc(j.items)}</td></tr>`;
+    }
+    html += '</tbody></table></div></div>';
+  }
   container.innerHTML = html;
 }
 function markGroupAtt(sid, date, type) {
