@@ -1607,7 +1607,8 @@ function showStudentDetail() {
   html += fitnessDetailRow(cfg.sport1Label, total.sp1 + '分', '', '');
   html += fitnessDetailRow(cfg.sport2Label, total.sp2 + '分', '', '');
   html += `<tr style="background:var(--bg)"><td colspan="6"><b>🏆 专项赛事</b> — ${total.comp}/10</td></tr>`;
-  html += `<tr style="background:var(--bg)"><td colspan="6"><b>☀️ 阳光长跑</b> — ${total.sunny}/10</td></tr>
+  const sunnyCnt = (s.sunny_count !== undefined && s.sunny_count !== null && s.sunny_count !== '') ? s.sunny_count : sunnyCountFromScore(s.sunny);
+  html += `<tr style="background:var(--bg)"><td colspan="6"><b>☀️ 阳光长跑</b> — 次数：${sunnyCnt} 次 · 得分：${total.sunny}/10</td></tr>
     <tr style="background:var(--bg)"><td><b>🏅 总分</b></td><td><b style="color:var(--primary);font-size:16px">${total.total.toFixed(1)}/100</b></td><td colspan="4"></td></tr></table>`;
   container.innerHTML = html;
 }
