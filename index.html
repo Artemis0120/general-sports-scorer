@@ -414,6 +414,11 @@ td input[type="checkbox"], th input[type="checkbox"] { width: 18px; height: 18px
     <div><label>按维度筛选</label><select id="statGroup" onchange="refreshStats()"><option value="all">全部</option><option value="group">按课程时间</option><option value="class">按班级</option></select></div>
     <div class="stats-grid mt" id="statsGrid"></div>
   </div>
+  <div class="card" id="changelogCard">
+    <h2>🕘 修改记录</h2>
+    <p style="font-size:14px;color:var(--text2);margin-bottom:8px">只记录覆盖已有成绩的修改，最多保留 200 条；点「恢复」可还原旧值</p>
+    <div id="changelogContent"></div>
+  </div>
 </div>
 
 <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
@@ -468,6 +473,7 @@ function loadDB() {
       DB.students[si].sunny_count = sunnyCountFromScore(DB.students[si].sunny);
     }
   }
+  if (!DB.changelog) DB.changelog = [];
 }
 loadDB();
 
@@ -1154,6 +1160,7 @@ function fieldRow(label, key, val, placeholder) {
 function saveFitness() {
   const sid = $('fitStudent').value; const s = getStudent(sid); if (!s) return;
   s.fitness = s.fitness || {};
+  const oldF = Object.assign({}, s.fitness);
   if (s.gender === '女') {
     s.fitness.f_800m = $('f_800m').value.trim();
     s.fitness.f_situp = $('f_situp').value.trim();
@@ -1165,13 +1172,20 @@ function saveFitness() {
     s.fitness.f_50m = $('f_50m').value.trim();
     s.fitness.f_lj = $('f_lj').value.trim();
   }
+  const fitKeys = s.gender === '女' ? ['f_800m','f_situp','f_50m','f_lj'] : ['f_1000m','f_pullup','f_50m','f_lj'];
+  const recs = [];
+  for (const k of fitKeys) { const r = logChange(s, k, oldF[k] || '', s.fitness[k] || ''); if (r) recs.push(r); }
   saveDB();
   const scores = calcFitness(s);
   $('fitInputs').querySelectorAll('[id$="_score"]').forEach(el => {
     const key = el.id.replace('_score','');
     el.textContent = scores[key] !== undefined ? scores[key].toFixed(1) + '分' : '';
   });
-  alert('✅ 已保存');
+  if (recs.length) {
+    showToast(`${s.name} ${recs[0].label}：${fmtChangeVal(recs[0].oldVal)} → ${fmtChangeVal(recs[0].newVal)}` + (recs.length > 1 ? ` 等${recs.length}项` : ''), function() { recs.forEach(function(r) { undoRecord(r); }); });
+  } else {
+    showToast('✅ 已保存');
+  }
 }
 function calcFitness(s) {
   const f = s.fitness || {}; const result = {};
@@ -1233,9 +1247,12 @@ function calcFitnessScore(s, item) {
 function saveGroupFitness(sid, item) {
   const s = getStudent(sid); if (!s) return;
   s.fitness = s.fitness || {};
+  const oldVal = s.fitness[item] || '';
   s.fitness[item] = document.getElementById('gf_' + sid).value.trim();
+  const rec = logChange(s, item, oldVal, s.fitness[item]);
   saveDB();
   document.getElementById('gf_score_' + sid).textContent = calcFitnessScore(s, item);
+  if (rec) showToast(`${s.name} ${rec.label}：${fmtChangeVal(rec.oldVal)} → ${fmtChangeVal(rec.newVal)}`, function() { undoRecord(rec); });
 }
 
 // ========== SPORT (专项) ==========
@@ -1268,10 +1285,13 @@ function loadGroupSport() {
 function saveGroupSport(sid, field, maxVal) {
   const s = getStudent(sid); if (!s) return;
   s.sport = s.sport || {};
+  const oldVal = s.sport[field] !== undefined && s.sport[field] !== null ? s.sport[field] : '';
   const val = document.getElementById((field === 'sp1_score' ? 'gsp1_' : 'gsp2_') + sid).value;
   let num = val === '' || val === null ? null : Math.min(maxVal, Math.max(0, parseFloat(val) || 0));
   s.sport[field] = num;
+  const rec = logChange(s, field, oldVal, num === null ? '' : num);
   saveDB();
+  if (rec) showToast(`${s.name} ${rec.label}：${fmtChangeVal(rec.oldVal)} → ${fmtChangeVal(rec.newVal)}`, function() { undoRecord(rec); });
 }
 
 // ========== COMPETITION (赛事) ==========
@@ -1428,6 +1448,7 @@ function renderOverview() {
     }).join('');
   }
   refreshStats();
+  renderChangelog();
 }
 function refreshStats() {
   const group = $('statGroup').value;
@@ -1795,6 +1816,84 @@ function exportExcel() {
   XLSX.writeFile(wb, courseName + '成绩册.xlsx');
 }
 
+// ========== 修改记录 / 撤销 ==========
+function fieldLabelOf(s, field) {
+  if (field === 'sp1_score' || field === 'sp2_score') {
+    const cfg = getCourseConfig((s && s.course) || '垒球');
+    return field === 'sp1_score' ? cfg.sport1Label : cfg.sport2Label;
+  }
+  return ({ f_50m: '50m跑', f_800m: '800m跑', f_1000m: '1000m跑', f_situp: '仰卧起坐', f_pullup: '引体向上', f_lj: '立定跳远' })[field] || field;
+}
+function fmtChangeVal(v) { return (v === null || v === undefined || v === '') ? '（空）' : String(v); }
+function logChange(s, field, oldVal, newVal) {
+  const o = (oldVal === undefined || oldVal === null) ? '' : String(oldVal).trim();
+  const n = (newVal === undefined || newVal === null) ? '' : String(newVal).trim();
+  if (o === '') return null;        // 第一次录入不记录
+  if (o === n) return null;         // 值没变
+  DB.changelog = DB.changelog || [];
+  const rec = { t: Date.now(), id: s.id, name: s.name || '', sno: s.sid || '', field: field, label: fieldLabelOf(s, field), oldVal: o, newVal: n, restored: false };
+  DB.changelog.push(rec);
+  if (DB.changelog.length > 200) DB.changelog = DB.changelog.slice(-200);
+  return rec;
+}
+function applyChangeValue(rec, useOld) {
+  const s = getStudent(rec.id); if (!s) return false;
+  const val = useOld ? rec.oldVal : rec.newVal;
+  if (rec.field === 'sp1_score' || rec.field === 'sp2_score') {
+    s.sport = s.sport || {};
+    s.sport[rec.field] = val === '' ? null : parseFloat(val);
+  } else {
+    s.fitness = s.fitness || {};
+    s.fitness[rec.field] = val;
+  }
+  saveDB();
+  return true;
+}
+function refreshAfterUndo() {
+  try { renderChangelog(); } catch(e) {}
+  try { renderOverview(); } catch(e) {}
+  try { loadGroupSport(); } catch(e) {}
+  try { loadGroupFitness(); } catch(e) {}
+  try { if ($('fitStudent') && $('fitStudent').value) loadFitness(); } catch(e) {}
+}
+function undoRecord(rec) {
+  if (!rec) return;
+  if (!getStudent(rec.id)) { alert('该学生已不存在，无法恢复'); return; }
+  applyChangeValue(rec, true);
+  rec.restored = true;
+  saveDB();
+  refreshAfterUndo();
+  showToast(`已恢复：${rec.name} ${rec.label} → ${fmtChangeVal(rec.oldVal)}`);
+}
+function restoreChange(i) {
+  const c = (DB.changelog || [])[i]; if (!c) return;
+  undoRecord(c);
+}
+function showToast(msg, undoFn) {
+  const el = document.getElementById('undoToast'); if (!el) return;
+  el.innerHTML = `<span>${esc(msg)}</span>` + (undoFn ? '<button class="btn btn-sm" style="margin-left:10px;background:#fff;color:#333;font-size:14px;padding:4px 12px">撤销</button>' : '');
+  el.style.display = 'flex';
+  if (undoFn) el.querySelector('button').onclick = function() { el.style.display = 'none'; clearTimeout(window.__toastTimer); undoFn(); };
+  clearTimeout(window.__toastTimer);
+  window.__toastTimer = setTimeout(function() { el.style.display = 'none'; }, 6000);
+}
+function renderChangelog() {
+  const box = document.getElementById('changelogContent'); if (!box) return;
+  const list = DB.changelog || [];
+  if (!list.length) { box.innerHTML = '<div style="color:var(--text2);font-size:14px">暂无修改记录</div>'; return; }
+  const pad = x => String(x).padStart(2, '0');
+  let html = '<div style="overflow-x:auto"><table style="font-size:14px"><thead><tr><th>时间</th><th>学生</th><th>字段</th><th>旧值 → 新值</th><th>操作</th></tr></thead><tbody>';
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i]; const d = new Date(c.t);
+    const ts = `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    html += `<tr><td style="white-space:nowrap;color:var(--text2)">${ts}</td><td style="white-space:nowrap">${esc(c.name)}</td><td style="white-space:nowrap">${esc(c.label)}</td>
+      <td style="white-space:nowrap">${esc(fmtChangeVal(c.oldVal))} → ${esc(fmtChangeVal(c.newVal))}</td>
+      <td>${c.restored ? '<span class="tag tag-info">已恢复</span>' : `<button class="btn btn-outline btn-sm" onclick="restoreChange(${i})">恢复</button>`}</td></tr>`;
+  }
+  html += '</tbody></table></div>';
+  box.innerHTML = html;
+}
+
 // ========== DATA BACKUP ==========
 function exportData() {
   const data = JSON.stringify(DB, null, 2);
@@ -1814,6 +1913,7 @@ function importData(event) {
       const data = JSON.parse(e.target.result);
       if (!data.students || !Array.isArray(data.students)) { alert('❌ 文件格式错误'); return; }
       if (!confirm(`即将导入 ${data.students.length} 名学生数据，覆盖当前全部 ${DB.students.length} 条。确定？`)) return;
+      if (!data.changelog) data.changelog = [];
       DB = data; saveDB();
       renderStudents(); updateCount();
       $('importMsg').textContent = `✅ 成功导入 ${data.students.length} 名学生数据`;
@@ -1952,5 +2052,6 @@ if ('serviceWorker' in navigator) {
     </div>
   </div>
 </div>
+<div id="undoToast" style="display:none;position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#333;color:#fff;padding:12px 16px;border-radius:8px;font-size:15px;align-items:center;gap:10px;z-index:9999;max-width:90vw;box-shadow:0 4px 12px rgba(0,0,0,.3)"></div>
 </body>
 </html>
