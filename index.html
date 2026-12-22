@@ -331,6 +331,11 @@ td input[type="checkbox"], th input[type="checkbox"] { width: 18px; height: 18px
       <button class="btn btn-primary btn-block" onclick="saveFitness()">💾 保存</button>
     </div>
   </div>
+  <div class="card" id="changelogFitCard">
+    <h2>🕘 身体素质成绩修改记录</h2>
+    <p style="font-size:14px;color:var(--text2);margin-bottom:8px">只列身体素质类修改（50m跑、800m、1000m、仰卧起坐、引体向上、立定跳远），最多保留 200 条；点「恢复」还原旧值</p>
+    <div id="changelogFit"></div>
+  </div>
 </div>
 
 <!-- ==================== 专项页（根据课程类型变化） ==================== -->
@@ -346,6 +351,11 @@ td input[type="checkbox"], th input[type="checkbox"] { width: 18px; height: 18px
       输入成绩后自动保存
     </p>
     <div id="groupSportContent"><div style="color:var(--text2);padding:12px;text-align:center">请选择课程时间</div></div>
+  </div>
+  <div class="card" id="changelogSportCard">
+    <h2>🕘 专项成绩修改记录</h2>
+    <p style="font-size:14px;color:var(--text2);margin-bottom:8px">只列专项成绩修改（专项一、专项二），最多保留 200 条；点「恢复」还原旧值</p>
+    <div id="changelogSport"></div>
   </div>
 </div>
 
@@ -413,11 +423,6 @@ td input[type="checkbox"], th input[type="checkbox"] { width: 18px; height: 18px
     <h2>📈 统计分析</h2>
     <div><label>按维度筛选</label><select id="statGroup" onchange="refreshStats()"><option value="all">全部</option><option value="group">按课程时间</option><option value="class">按班级</option></select></div>
     <div class="stats-grid mt" id="statsGrid"></div>
-  </div>
-  <div class="card" id="changelogCard">
-    <h2>🕘 修改记录</h2>
-    <p style="font-size:14px;color:var(--text2);margin-bottom:8px">只记录覆盖已有成绩的修改，最多保留 200 条；点「恢复」可还原旧值</p>
-    <div id="changelogContent"></div>
   </div>
 </div>
 
@@ -645,8 +650,8 @@ document.getElementById('nav').addEventListener('click', function(e) {
   $('page-' + page).classList.add('active');
   if (page === 'students') { populateGroupSelect('studentGroup'); renderStudents(); }
   if (page === 'attendance') { populateGroupSelect('attQueryGroup'); filterAttStudent(); populateGroupSelect('attGroup'); $('attGroupDate').value = new Date().toISOString().split('T')[0]; }
-  if (page === 'fitness') { populateGroupSelect('fitQueryGroup'); filterFitStudent(); populateGroupSelect('fitGroup'); }
-  if (page === 'sport') { populateGroupSelect('sportGroup'); updateSportLabels(); }
+  if (page === 'fitness') { populateGroupSelect('fitQueryGroup'); filterFitStudent(); populateGroupSelect('fitGroup'); renderChangelogs(); }
+  if (page === 'sport') { populateGroupSelect('sportGroup'); updateSportLabels(); renderChangelogs(); }
   if (page === 'competition') { populateGroupSelect('compGroup'); }
   if (page === 'sunny') { populateGroupSelect('sunnyGroup'); }
   if (page === 'query') { populateGroupSelect('queryGroup'); filterQueryStudents(); }
@@ -1176,6 +1181,7 @@ function saveFitness() {
   const recs = [];
   for (const k of fitKeys) { const r = logChange(s, k, oldF[k] || '', s.fitness[k] || ''); if (r) recs.push(r); }
   saveDB();
+  renderChangelogs();
   const scores = calcFitness(s);
   $('fitInputs').querySelectorAll('[id$="_score"]').forEach(el => {
     const key = el.id.replace('_score','');
@@ -1252,6 +1258,7 @@ function saveGroupFitness(sid, item) {
   const rec = logChange(s, item, oldVal, s.fitness[item]);
   saveDB();
   document.getElementById('gf_score_' + sid).textContent = calcFitnessScore(s, item);
+  renderChangelogs();
   if (rec) showToast(`${s.name} ${rec.label}：${fmtChangeVal(rec.oldVal)} → ${fmtChangeVal(rec.newVal)}`, function() { undoRecord(rec); });
 }
 
@@ -1291,6 +1298,7 @@ function saveGroupSport(sid, field, maxVal) {
   s.sport[field] = num;
   const rec = logChange(s, field, oldVal, num === null ? '' : num);
   saveDB();
+  renderChangelogs();
   if (rec) showToast(`${s.name} ${rec.label}：${fmtChangeVal(rec.oldVal)} → ${fmtChangeVal(rec.newVal)}`, function() { undoRecord(rec); });
 }
 
@@ -1448,7 +1456,7 @@ function renderOverview() {
     }).join('');
   }
   refreshStats();
-  renderChangelog();
+  renderChangelogs();
 }
 function refreshStats() {
   const group = $('statGroup').value;
@@ -1850,7 +1858,7 @@ function applyChangeValue(rec, useOld) {
   return true;
 }
 function refreshAfterUndo() {
-  try { renderChangelog(); } catch(e) {}
+  try { renderChangelogs(); } catch(e) {}
   try { renderOverview(); } catch(e) {}
   try { loadGroupSport(); } catch(e) {}
   try { loadGroupFitness(); } catch(e) {}
@@ -1877,14 +1885,17 @@ function showToast(msg, undoFn) {
   clearTimeout(window.__toastTimer);
   window.__toastTimer = setTimeout(function() { el.style.display = 'none'; }, 6000);
 }
-function renderChangelog() {
-  const box = document.getElementById('changelogContent'); if (!box) return;
-  const list = DB.changelog || [];
-  if (!list.length) { box.innerHTML = '<div style="color:var(--text2);font-size:14px">暂无修改记录</div>'; return; }
+function changeKind(field) { return (field === 'sp1_score' || field === 'sp2_score') ? 'sport' : 'fitness'; }
+function renderChangeList(boxId, kind) {
+  const box = document.getElementById(boxId); if (!box) return;
+  const all = DB.changelog || [];
+  const rows = [];
+  for (let i = all.length - 1; i >= 0; i--) { if (changeKind(all[i].field) === kind) rows.push([i, all[i]]); }
+  if (!rows.length) { box.innerHTML = '<div style="color:var(--text2);font-size:14px">暂无修改记录</div>'; return; }
   const pad = x => String(x).padStart(2, '0');
   let html = '<div style="overflow-x:auto"><table style="font-size:14px"><thead><tr><th>时间</th><th>学生</th><th>字段</th><th>旧值 → 新值</th><th>操作</th></tr></thead><tbody>';
-  for (let i = list.length - 1; i >= 0; i--) {
-    const c = list[i]; const d = new Date(c.t);
+  for (const pair of rows) {
+    const i = pair[0], c = pair[1]; const d = new Date(c.t);
     const ts = `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     html += `<tr><td style="white-space:nowrap;color:var(--text2)">${ts}</td><td style="white-space:nowrap">${esc(c.name)}</td><td style="white-space:nowrap">${esc(c.label)}</td>
       <td style="white-space:nowrap">${esc(fmtChangeVal(c.oldVal))} → ${esc(fmtChangeVal(c.newVal))}</td>
@@ -1892,6 +1903,10 @@ function renderChangelog() {
   }
   html += '</tbody></table></div>';
   box.innerHTML = html;
+}
+function renderChangelogs() {
+  renderChangeList('changelogSport', 'sport');
+  renderChangeList('changelogFit', 'fitness');
 }
 
 // ========== DATA BACKUP ==========
